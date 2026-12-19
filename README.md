@@ -1,31 +1,49 @@
 # vizctl-antigravity
 
-Optional interactive **MCP App** plugin for [Antigravity](https://github.com/alexrios/vizctl) on top of the `vizctl` CLI — keeping `alexrios/vizctl` 100% pure Go with zero JS/TS.
+Optional interactive **MCP App** plugin for Antigravity built on top of [`alexrios/vizctl`](https://github.com/alexrios/vizctl), keeping `vizctl` itself 100% pure Go with zero JavaScript or TypeScript dependencies.
 
-## Scope & Boundary
+## Scope and Boundary
 
-- **`alexrios/vizctl` (CLI + skills):** primary path for rendering, linting, `leak-check`, CI, and file generation.
-- **`vizctl-antigravity` (this repo):** opt-in interactive UI layer (`ui://vizctl-antigravity/app.html`, SEP-1865 / `@modelcontextprotocol/ext-apps`) for visual exploration inside Antigravity.
+- **`alexrios/vizctl` (pure-Go CLI + skills):** primary engine for rendering, linting, `leak-check`, CI workflows, and file generation.
+- **`vizctl-antigravity` (this repository):** opt-in interactive MCP App UI (`ui://vizctl-antigravity/app.html`, SEP-1865 / `@modelcontextprotocol/ext-apps`) for visual exploration inside Antigravity.
 
-Requires the `vizctl` binary installed on `PATH` (or `~/.local/bin/vizctl`).
+## Requirements
+
+- `vizctl >= 0.7.1` installed on `PATH` (or at `~/.local/bin/vizctl`).
+- Go 1.24+ (to build the MCP server) and Bun (only when modifying `ui/`).
+
+## Named Profiles
+
+The UI header includes a live profile selector backed by `vizctl`'s named profile system:
+
+- `default` is always available.
+- Any custom profile stored under `~/.config/vizctl/profiles/` (or `$XDG_CONFIG_HOME/vizctl/profiles/`) is automatically discovered.
+- Switching profiles invokes `select_profile_app`, updating active design tokens, palette checks, and chart previews in place.
 
 ## Tools
 
 | Tool | Visibility | Surface | Purpose |
 | --- | --- | --- | --- |
-| `preview_palette` | model + app | inline | Interactive palette editor, Viénot CVD simulation, live `vizctl validate-palette` |
-| `preview_chart` | model + app | inline | Vega-Lite SVG preview (light/dark toggle, zoom) + `vizctl lint-chart` |
+| `preview_palette` | model + app | inline | Interactive palette editor, Viénot CVD simulation, and live `vizctl validate-palette` checks |
+| `preview_chart` | model + app | inline | Light/dark Vega-Lite SVG preview with zoom and `vizctl lint-chart` diagnostics |
+| `preview_excalidraw` | model + app | inline | Excalidraw JSON v2 SVG preview with `--strict` toggle, zoom, and `E1`–`E7` lint diagnostics |
+| `preview_d2` | model + app | inline | D2 diagram SVG preview with layout (`tala`, `elk`, `dagre`), `--sketch` toggle, and `D1`–`D9` lint diagnostics |
 | `open_vizctl` | model + app | `aux_pane` / `global` | Side pane and sidebar entrypoints |
-| `validate_palette_app` | app-only | callback | Live revalidation from the UI |
-| `render_chart_app` | app-only | callback | Live re-render from the UI |
+| `validate_palette_app` | app-only | callback | Live palette revalidation from the UI |
+| `render_chart_app` | app-only | callback | Live Vega-Lite re-render using the active profile |
+| `render_excalidraw_app` | app-only | callback | Live Excalidraw re-render and `--strict` lint callback |
+| `render_d2_app` | app-only | callback | Live D2 re-render with layout and `--sketch` options |
+| `select_profile_app` | app-only | callback | Live named-profile switching across tokens, palette, and charts |
 
-## Dev & Install
+## Dev and Install
 
 ```sh
 cd ui && bun install   # once, or whenever editing ui/
 mise run install       # bundles ui -> server/app.html, builds Go binary, installs plugin
 ```
 
-`server/app.html` is committed as a single self-contained generated asset so Go builds need no Node/Bun when the UI hasn't changed.
+`mise run install` copies `plugin.json`, `mcp_config.json`, `README.md`, `assets/`, `bin/run.sh`, and `bin/vizctl-antigravity-mcp` into `~/.gemini/config/plugins/vizctl-antigravity`.
+
+`server/app.html` is committed as a single self-contained generated asset so Go builds require no Node or Bun when the UI has not changed.
 
 For fast UI iteration without rebuilding the Go binary, set `VIZCTL_ANTIGRAVITY_APP_HTML` to `server/app.html`.

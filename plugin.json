@@ -1,12 +1,13 @@
 {
   "name": "vizctl-antigravity",
   "displayName": "vizctl for Antigravity",
-  "version": "0.1.0",
-  "description": "Interactive Antigravity MCP App companion for vizctl: inline palette/CVD validator, light/dark Vega-Lite chart preview, and active token inspector.",
+  "version": "0.2.0",
+  "description": "Interactive Antigravity MCP App companion for vizctl with live named-profile switching, palette and CVD validation, and inline Vega-Lite, Excalidraw, and D2 previews.",
+  "logo": "assets/logo.svg",
   "repository": "https://github.com/alexrios/vizctl-antigravity",
   "suggestedPrompts": [
-    "Preview my active chart palette in the inline vizctl UI",
-    "Render a demo Vega-Lite bar chart in light and dark mode inline",
-    "Open the vizctl side pane"
+    "Preview my active vizctl palette and switch profiles inline",
+    "Render a Vega-Lite chart in light and dark mode inline",
+    "Preview an Excalidraw or D2 diagram with live lint diagnostics"
   ]
 }

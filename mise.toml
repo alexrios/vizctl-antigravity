@@ -14,6 +14,8 @@ run = '''
 dest="$HOME/.gemini/config/plugins/vizctl-antigravity"
 mkdir -p "$dest/bin"
 cp plugin.json mcp_config.json README.md "$dest/"
+rm -rf "$dest/assets"
+cp -r assets "$dest/"
 cp bin/run.sh "$dest/bin/run.sh"
 chmod +x "$dest/bin/run.sh"
 install -m 0755 bin/vizctl-antigravity-mcp "$dest/bin/vizctl-antigravity-mcp.new"

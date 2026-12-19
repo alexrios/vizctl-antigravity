@@ -4,6 +4,10 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
+type TabId = "palette" | "chart" | "excalidraw" | "d2" | "tokens";
+type ZoomLevel = "fit" | "100" | "125" | "150";
+type D2Layout = "tala" | "elk" | "dagre";
+
 type CheckRow = {
   status: "PASS" | "WARN" | "FAIL";
   label: string;
@@ -11,7 +15,7 @@ type CheckRow = {
 };
 
 type PaletteResult = {
-  kind: "palette" | "combined";
+  kind?: "palette" | "combined";
   colors: string[];
   mode: "light" | "dark";
   pairs: "adjacent" | "all";
@@ -41,6 +45,29 @@ type ChartResult = {
   renderError?: string;
 };
 
+type ExcalidrawResult = {
+  title: string;
+  sceneJson: string;
+  svg: string;
+  strict: boolean;
+  lintOk: boolean;
+  lintRaw: string;
+  lintItems: LintItem[];
+  renderError?: string;
+};
+
+type D2Result = {
+  title: string;
+  source: string;
+  layout: D2Layout;
+  sketch: boolean;
+  svg: string;
+  lintOk: boolean;
+  lintRaw: string;
+  lintItems: LintItem[];
+  renderError?: string;
+};
+
 type TokenProfile = {
   profile?: string;
   semantic_light?: Record<string, string>;
@@ -51,14 +78,27 @@ type TokenProfile = {
 };
 
 type LabPayload = {
-  activeTab?: "palette" | "chart" | "tokens";
+  activeTab?: TabId;
+  activeProfile?: string;
+  availableProfiles?: string[];
+  vizctlVersion?: string;
+  tokens?: TokenProfile;
   palette?: PaletteResult;
   chart?: ChartResult;
-  tokens?: TokenProfile;
-  vizctlVersion?: string;
+  excalidraw?: ExcalidrawResult;
+  d2?: D2Result;
 };
 
-const PRESETS: Record<string, { label: string; mode: "light" | "dark"; surface: string; colors: string[] }> = {
+const PRESETS: Record<
+  string,
+  { label: string; mode: "light" | "dark"; surface: string; colors: string[] }
+> = {
+  defaultVizctl: {
+    label: "Default vizctl",
+    mode: "light",
+    surface: "#FFFFFF",
+    colors: ["#0072B2", "#D55E00", "#009E73", "#C026D3", "#A16207", "#0284C7"],
+  },
   flipcarsLight: {
     label: "FlipCars Light",
     mode: "light",
@@ -71,17 +111,13 @@ const PRESETS: Record<string, { label: string; mode: "light" | "dark"; surface: 
     surface: "#0C1516",
     colors: ["#109B80", "#D45A37", "#4F7DF7", "#BA8100", "#0B9AD8", "#BE3B73"],
   },
-  defaultVizctl: {
-    label: "Default vizctl",
-    mode: "light",
-    surface: "#FFFFFF",
-    colors: ["#0072B2", "#D55E00", "#009E73", "#C026D3", "#A16207", "#0284C7"],
-  },
 };
 
 const state = {
-  tab: "palette" as "palette" | "chart" | "tokens",
-  colors: [...PRESETS.flipcarsLight.colors],
+  tab: "palette" as TabId,
+  activeProfile: "default",
+  availableProfiles: ["default"] as string[],
+  colors: [...PRESETS.defaultVizctl.colors],
   mode: "light" as "light" | "dark",
   pairs: "adjacent" as "adjacent" | "all",
   ordinal: false,
@@ -89,7 +125,14 @@ const state = {
   paletteResult: null as PaletteResult | null,
   chart: null as ChartResult | null,
   chartTheme: "light" as "light" | "dark",
-  chartZoom: "fit" as "fit" | "100" | "125" | "150",
+  chartZoom: "fit" as ZoomLevel,
+  excalidraw: null as ExcalidrawResult | null,
+  excalidrawStrict: false,
+  excalidrawZoom: "fit" as ZoomLevel,
+  d2: null as D2Result | null,
+  d2Layout: "tala" as D2Layout,
+  d2Sketch: false,
+  d2Zoom: "fit" as ZoomLevel,
   tokens: null as TokenProfile | null,
   vizctlVersion: "",
   busy: false,
@@ -147,7 +190,7 @@ function simulateHex(hex: string, kind: keyof typeof CVD_MATRICES): string {
   return `#${nr.toString(16).padStart(2, "0")}${ng.toString(16).padStart(2, "0")}${nb.toString(16).padStart(2, "0")}`.toUpperCase();
 }
 function normalizeHex(raw: string): string | null {
-  const t = raw.trim().replace(/^#/, "");
+  const t = String(raw ?? "").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{6}$/.test(t)) return `#${t.toUpperCase()}`;
   if (/^[0-9a-fA-F]{3}$/.test(t)) {
     return `#${t[0]}${t[0]}${t[1]}${t[1]}${t[2]}${t[2]}`.toUpperCase();
@@ -155,37 +198,83 @@ function normalizeHex(raw: string): string | null {
   return null;
 }
 function svgDataUri(svg: string): string {
+  if (!svg) return "";
   const bytes = new TextEncoder().encode(svg);
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return `data:image/svg+xml;base64,${btoa(bin)}`;
 }
-function esc(s: string): string {
-  return s
+function esc(s: unknown): string {
+  return String(s ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 }
+function zoomImgStyle(zoom: ZoomLevel): string {
+  return zoom === "fit"
+    ? "max-width:100%; height:auto;"
+    : `width:${zoom}%; max-width:none; height:auto;`;
+}
+function getProfileOptions(): string[] {
+  const seen = new Set<string>(["default"]);
+  const out: string[] = ["default"];
+  const add = (p?: string) => {
+    const clean = String(p ?? "").trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  };
+  for (const p of state.availableProfiles ?? []) add(p);
+  add(state.activeProfile);
+  add(state.tokens?.profile);
+  return out;
+}
 
-const app = new App({ name: "vizctl-antigravity", version: "0.1.0" }, {});
+const app = new App({ name: "vizctl-antigravity", version: "0.2.0" }, {});
 
-function applyPayload(data: LabPayload | undefined) {
+function applyPayload(data: LabPayload | undefined, preserveTab = false) {
   if (!data) return;
   if (data.vizctlVersion) state.vizctlVersion = data.vizctlVersion;
+  if (Array.isArray(data.availableProfiles)) {
+    state.availableProfiles = data.availableProfiles.filter(Boolean);
+  }
+  if (data.activeProfile) {
+    state.activeProfile = data.activeProfile;
+  } else if (data.tokens?.profile) {
+    state.activeProfile = data.tokens.profile;
+  }
   if (data.tokens) state.tokens = data.tokens;
   if (data.palette) {
     state.paletteResult = data.palette;
-    state.colors = [...data.palette.colors];
-    state.mode = data.palette.mode;
-    state.pairs = data.palette.pairs;
-    state.ordinal = data.palette.ordinal;
-    state.surface = data.palette.surface || (data.palette.mode === "dark" ? "#0C1516" : "#FFFFFF");
+    const cols = data.palette.colors ?? [];
+    if (cols.length) state.colors = [...cols];
+    state.mode = data.palette.mode === "dark" ? "dark" : "light";
+    state.pairs = data.palette.pairs === "all" ? "all" : "adjacent";
+    state.ordinal = Boolean(data.palette.ordinal);
+    state.surface =
+      data.palette.surface || (state.mode === "dark" ? "#0C1516" : "#FFFFFF");
   }
   if (data.chart) {
     state.chart = data.chart;
   }
-  if (data.activeTab) {
+  if (data.excalidraw) {
+    state.excalidraw = data.excalidraw;
+    state.excalidrawStrict = Boolean(data.excalidraw.strict);
+  }
+  if (data.d2) {
+    state.d2 = data.d2;
+    if (
+      data.d2.layout === "tala" ||
+      data.d2.layout === "elk" ||
+      data.d2.layout === "dagre"
+    ) {
+      state.d2Layout = data.d2.layout;
+    }
+    state.d2Sketch = Boolean(data.d2.sketch);
+  }
+  if (!preserveTab && data.activeTab) {
     state.tab = data.activeTab;
   }
   render();
@@ -206,14 +295,43 @@ function setStatus(msg: string) {
   }
 }
 
-async function revalidatePalette() {
+async function selectProfile(profile: string) {
+  state.activeProfile = profile;
   if (!state.caps.serverTools) {
-    setStatus("Servidor sem suporte a callServerTool nesta superfície.");
+    render();
+    setStatus("Server tools unavailable in this surface.");
     return;
   }
-  const cleanColors = state.colors.map(normalizeHex).filter((c): c is string => Boolean(c));
+  state.busy = true;
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: "select_profile_app",
+      arguments: { profile },
+    });
+    const sc = (res as { structuredContent?: LabPayload }).structuredContent;
+    if (sc) {
+      applyPayload(sc, true);
+      setStatus(`Profile switched to ${state.activeProfile}.`);
+    }
+  } catch (err) {
+    setStatus(`Failed to switch profile: ${String(err)}`);
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function revalidatePalette() {
+  if (!state.caps.serverTools) {
+    setStatus("Server tools unavailable in this surface.");
+    return;
+  }
+  const cleanColors = (state.colors ?? [])
+    .map(normalizeHex)
+    .filter((c): c is string => Boolean(c));
   if (cleanColors.length < 2) {
-    setStatus("Informe pelo menos 2 cores hex válidas.");
+    setStatus("Provide at least 2 valid hex colors.");
     return;
   }
   state.colors = cleanColors;
@@ -233,12 +351,12 @@ async function revalidatePalette() {
     const sc = (res as { structuredContent?: LabPayload }).structuredContent;
     if (sc?.palette) {
       state.paletteResult = sc.palette;
-      setStatus("Paleta revalidada pelo vizctl.");
+      setStatus("Palette revalidated by vizctl.");
     } else if (sc) {
-      applyPayload(sc);
+      applyPayload(sc, true);
     }
   } catch (err) {
-    setStatus(`Erro ao revalidar: ${String(err)}`);
+    setStatus(`Validation error: ${String(err)}`);
   } finally {
     state.busy = false;
     render();
@@ -246,7 +364,10 @@ async function revalidatePalette() {
 }
 
 async function rerenderChart() {
-  if (!state.caps.serverTools) return;
+  if (!state.caps.serverTools) {
+    setStatus("Server tools unavailable in this surface.");
+    return;
+  }
   state.busy = true;
   render();
   try {
@@ -254,45 +375,170 @@ async function rerenderChart() {
       name: "render_chart_app",
       arguments: {
         spec: state.chart?.specJson || "",
+        profile: state.activeProfile,
       },
     });
     const sc = (res as { structuredContent?: LabPayload }).structuredContent;
     if (sc?.chart) {
       state.chart = sc.chart;
-      setStatus("Gráfico renderizado pelo vizctl.");
+      if (sc.tokens) state.tokens = sc.tokens;
+      setStatus("Chart rendered by vizctl.");
+    } else if (sc) {
+      applyPayload(sc, true);
     }
   } catch (err) {
-    setStatus(`Erro ao renderizar: ${String(err)}`);
+    setStatus(`Chart render error: ${String(err)}`);
   } finally {
     state.busy = false;
     render();
   }
 }
 
+async function rerenderExcalidraw() {
+  if (!state.caps.serverTools) {
+    setStatus("Server tools unavailable in this surface.");
+    return;
+  }
+  state.busy = true;
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: "render_excalidraw_app",
+      arguments: {
+        scene: state.excalidraw?.sceneJson || "",
+        strict: state.excalidrawStrict,
+      },
+    });
+    const sc = (res as { structuredContent?: LabPayload }).structuredContent;
+    if (sc?.excalidraw) {
+      state.excalidraw = sc.excalidraw;
+      state.excalidrawStrict = Boolean(sc.excalidraw.strict);
+      setStatus("Excalidraw rendered by vizctl.");
+    } else if (sc) {
+      applyPayload(sc, true);
+    }
+  } catch (err) {
+    setStatus(`Excalidraw render error: ${String(err)}`);
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function rerenderD2() {
+  if (!state.caps.serverTools) {
+    setStatus("Server tools unavailable in this surface.");
+    return;
+  }
+  state.busy = true;
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: "render_d2_app",
+      arguments: {
+        source: state.d2?.source || "",
+        layout: state.d2Layout,
+        sketch: state.d2Sketch,
+      },
+    });
+    const sc = (res as { structuredContent?: LabPayload }).structuredContent;
+    if (sc?.d2) {
+      state.d2 = sc.d2;
+      if (
+        sc.d2.layout === "tala" ||
+        sc.d2.layout === "elk" ||
+        sc.d2.layout === "dagre"
+      ) {
+        state.d2Layout = sc.d2.layout;
+      }
+      state.d2Sketch = Boolean(sc.d2.sketch);
+      setStatus("D2 diagram rendered by vizctl.");
+    } else if (sc) {
+      applyPayload(sc, true);
+    }
+  } catch (err) {
+    setStatus(`D2 render error: ${String(err)}`);
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+function renderLintPill(lintOk: boolean, items: LintItem[]): string {
+  const safeItems = items ?? [];
+  if (lintOk && safeItems.length === 0) {
+    return `<span class="pill pill-pass">LINT OK</span>`;
+  }
+  const hasFail = safeItems.some(
+    (it) => String(it.level ?? "").toUpperCase() === "FAIL"
+  );
+  const cls = hasFail || !lintOk ? "pill-fail" : "pill-warn";
+  const count = safeItems.length;
+  const label = count > 0 ? `${count} issue(s)` : "LINT FAIL";
+  return `<span class="pill ${cls}">${label}</span>`;
+}
+
+function renderLintList(items: LintItem[], toolCmd: string): string {
+  const safeItems = items ?? [];
+  if (!safeItems.length) {
+    return `<div class="muted small">No lint errors or warnings (<code>${esc(toolCmd)}</code>).</div>`;
+  }
+  return safeItems
+    .map((item) => {
+      const lvl = String(item.level ?? "").toUpperCase();
+      const cls = lvl === "FAIL" ? "pill-fail" : "pill-warn";
+      const tag = item.code ? `${item.code}${lvl ? ` ${lvl}` : ""}` : lvl || "WARN";
+      return `
+        <div class="check-row">
+          <span class="pill ${cls}">${esc(tag)}</span>
+          <span class="check-detail">${esc(item.message)}</span>
+        </div>`;
+    })
+    .join("");
+}
+
+function renderZoomButtons(attr: string, current: ZoomLevel): string {
+  return (["fit", "100", "125", "150"] as const)
+    .map(
+      (z) =>
+        `<button class="btn btn-sm ${current === z ? "btn-active" : ""}" ${attr}="${z}">${
+          z === "fit" ? "Fit" : `${z}%`
+        }</button>`
+    )
+    .join("");
+}
+
 function renderPaletteTab(): string {
   const res = state.paletteResult;
+  const colors = state.colors ?? [];
   const rows = res?.checks ?? [];
   const badgeClass = res
     ? res.ok
       ? "pill-pass"
       : "pill-fail"
     : "pill-info";
-  const badgeText = res ? (res.ok ? "OK" : "FALHA") : "—";
-  const surfaceBg = normalizeHex(state.surface) ?? (state.mode === "dark" ? "#0C1516" : "#FFFFFF");
+  const badgeText = res ? (res.ok ? "OK" : "FAIL") : "—";
+  const surfaceBg =
+    normalizeHex(state.surface) ??
+    (state.mode === "dark" ? "#0C1516" : "#FFFFFF");
 
-  const swatchesHtml = state.colors
+  const swatchesHtml = colors
     .map(
       (c, i) => `
       <div class="swatch-editor">
-        <input type="color" class="color-picker" data-idx="${i}" value="${esc(normalizeHex(c) ?? "#00826B")}" aria-label="Cor ${i + 1}" />
-        <input type="text" class="hex-input" data-idx="${i}" value="${esc(c)}" maxlength="7" aria-label="Hex cor ${i + 1}" />
-        <button class="icon-btn" data-remove="${i}" title="Remover cor" ${state.colors.length <= 2 ? "disabled" : ""}>×</button>
+        <input type="color" class="color-picker" data-idx="${i}" value="${esc(
+          normalizeHex(c) ?? "#0072B2"
+        )}" aria-label="Color ${i + 1}" />
+        <input type="text" class="hex-input" data-idx="${i}" value="${esc(c)}" maxlength="7" aria-label="Hex color ${i + 1}" />
+        <button class="icon-btn" data-remove="${i}" title="Remove color" ${
+          colors.length <= 2 ? "disabled" : ""
+        }>×</button>
       </div>`
     )
     .join("");
 
   const cvdKinds: Array<{ key: keyof typeof CVD_MATRICES; label: string }> = [
-    { key: "normal", label: "Visão normal" },
+    { key: "normal", label: "Normal vision" },
     { key: "protan", label: "Protanopia" },
     { key: "deutan", label: "Deuteranopia" },
     { key: "tritan", label: "Tritanopia" },
@@ -304,10 +550,10 @@ function renderPaletteTab(): string {
       <div class="cvd-row">
         <span class="cvd-label">${k.label}</span>
         <div class="cvd-strip" style="background:${surfaceBg}">
-          ${state.colors
+          ${colors
             .map((c) => {
               const sim = simulateHex(c, k.key);
-              return `<span class="cvd-chip" style="background:${sim}" title="${c} -> ${sim}"></span>`;
+              return `<span class="cvd-chip" style="background:${sim}" title="${esc(c)} -> ${sim}"></span>`;
             })
             .join("")}
         </div>
@@ -320,13 +566,19 @@ function renderPaletteTab(): string {
         .map(
           (r) => `
           <div class="check-row">
-            <span class="pill ${r.status === "PASS" ? "pill-pass" : r.status === "WARN" ? "pill-warn" : "pill-fail"}">${r.status}</span>
+            <span class="pill ${
+              r.status === "PASS"
+                ? "pill-pass"
+                : r.status === "WARN"
+                ? "pill-warn"
+                : "pill-fail"
+            }">${esc(r.status)}</span>
             <span class="check-label">${esc(r.label)}</span>
             <span class="check-detail">${esc(r.detail)}</span>
           </div>`
         )
         .join("")
-    : `<div class="muted small">Clique em "Revalidar" para rodar o <code>vizctl validate-palette</code>.</div>`;
+    : `<div class="muted small">Click "Revalidate" to run <code>vizctl validate-palette</code>.</div>`;
 
   return `
     <section class="panel">
@@ -344,14 +596,14 @@ function renderPaletteTab(): string {
 
       <div class="controls-row">
         <label class="field">
-          <span>Modo</span>
+          <span>Mode</span>
           <select id="sel-mode">
-            <option value="light" ${state.mode === "light" ? "selected" : ""}>light</option>
-            <option value="dark" ${state.mode === "dark" ? "selected" : ""}>dark</option>
+            <option value="light" ${state.mode === "light" ? "selected" : ""}>Light</option>
+            <option value="dark" ${state.mode === "dark" ? "selected" : ""}>Dark</option>
           </select>
         </label>
         <label class="field">
-          <span>Pares</span>
+          <span>Pairs</span>
           <select id="sel-pairs" ${state.ordinal ? "disabled" : ""}>
             <option value="adjacent" ${state.pairs === "adjacent" ? "selected" : ""}>adjacent</option>
             <option value="all" ${state.pairs === "all" ? "selected" : ""}>all</option>
@@ -362,36 +614,36 @@ function renderPaletteTab(): string {
           <span>ordinal</span>
         </label>
         <label class="field">
-          <span>Superfície</span>
+          <span>Surface</span>
           <input type="text" id="inp-surface" class="hex-input hex-sm" value="${esc(state.surface)}" maxlength="7" />
         </label>
-        <button class="btn btn-sm" id="btn-add-color">+ Cor</button>
+        <button class="btn btn-sm" id="btn-add-color">+ Color</button>
         <button class="btn btn-primary btn-sm" id="btn-revalidate" ${state.busy ? "disabled" : ""}>
-          ${state.busy ? "Validando..." : "Revalidar"}
+          ${state.busy ? "Validating..." : "Revalidate"}
         </button>
       </div>
 
       <div class="swatches-grid">${swatchesHtml}</div>
 
       <div class="subcard">
-        <div class="subcard-title">Simulação de daltonismo (Viénot) sobre ${esc(surfaceBg)}</div>
+        <div class="subcard-title">Colorblindness simulation (Viénot) on ${esc(surfaceBg)}</div>
         ${cvdHtml}
       </div>
 
       <div class="subcard">
-        <div class="subcard-title">Resultado do <code>vizctl validate-palette</code></div>
+        <div class="subcard-title"><code>vizctl validate-palette</code> results</div>
         <div class="checks-list">${checksHtml}</div>
       </div>
 
       <div class="actions-row">
         ${
           state.caps.updateModelContext
-            ? `<button class="btn btn-sm" id="btn-attach-ctx">Anexar paleta ao contexto</button>`
+            ? `<button class="btn btn-sm" id="btn-attach-ctx">Attach to context</button>`
             : ""
         }
         ${
           state.caps.message
-            ? `<button class="btn btn-sm" id="btn-send-msg">Enviar resumo no chat</button>`
+            ? `<button class="btn btn-sm" id="btn-send-msg">Send to chat</button>`
             : ""
         }
       </div>
@@ -405,68 +657,164 @@ function renderChartTab(): string {
     return `
       <section class="panel">
         <div class="empty">
-          <p class="muted">Nenhum gráfico carregado ainda.</p>
+          <p class="muted">No chart loaded yet.</p>
           <button class="btn btn-primary btn-sm" id="btn-rerender-chart" ${state.busy ? "disabled" : ""}>
-            ${state.busy ? "Renderizando..." : "Renderizar demo FlipCars"}
+            ${state.busy ? "Rendering..." : "Render demo chart"}
           </button>
         </div>
       </section>
     `;
   }
   const svg = state.chartTheme === "dark" ? ch.darkSvg : ch.lightSvg;
-  const imgStyle =
-    state.chartZoom === "fit"
-      ? "max-width:100%; height:auto;"
-      : `width:${state.chartZoom}%; max-width:none; height:auto;`;
   const lintItems = ch.lintItems ?? [];
-  const lintPill = ch.lintOk
-    ? `<span class="pill pill-pass">LINT OK</span>`
-    : `<span class="pill pill-warn">${lintItems.length} aviso(s)</span>`;
-
-  const lintHtml = lintItems.length
-    ? lintItems
-        .map(
-          (item) => `
-          <div class="check-row">
-            <span class="pill ${item.level === "FAIL" ? "pill-fail" : "pill-warn"}">${esc(item.code || item.level)}</span>
-            <span class="check-detail">${esc(item.message)}</span>
-          </div>`
-        )
-        .join("")
-    : `<div class="muted small">Sem erros ou avisos de lint (<code>vizctl lint-chart</code>).</div>`;
 
   return `
     <section class="panel">
       <div class="toolbar">
         <div class="btn-group">
-          <button class="btn btn-sm ${state.chartTheme === "light" ? "btn-active" : ""}" data-chart-theme="light">Claro</button>
-          <button class="btn btn-sm ${state.chartTheme === "dark" ? "btn-active" : ""}" data-chart-theme="dark">Escuro</button>
+          <button class="btn btn-sm ${state.chartTheme === "light" ? "btn-active" : ""}" data-chart-theme="light">Light</button>
+          <button class="btn btn-sm ${state.chartTheme === "dark" ? "btn-active" : ""}" data-chart-theme="dark">Dark</button>
         </div>
         <div class="btn-group">
-          ${(["fit", "100", "125", "150"] as const)
-            .map(
-              (z) =>
-                `<button class="btn btn-sm ${state.chartZoom === z ? "btn-active" : ""}" data-zoom="${z}">${z === "fit" ? "Fit" : `${z}%`}</button>`
-            )
-            .join("")}
+          ${renderZoomButtons("data-zoom", state.chartZoom)}
         </div>
         <div class="toolbar-right">
-          ${lintPill}
+          ${renderLintPill(Boolean(ch.lintOk), lintItems)}
           <button class="btn btn-sm" id="btn-rerender-chart" ${state.busy ? "disabled" : ""}>Re-render</button>
         </div>
       </div>
 
       ${
         ch.renderError
-          ? `<div class="subcard"><span class="pill pill-fail">ERRO</span> ${esc(ch.renderError)}</div>`
-          : `<div class="chart-stage" style="background:${state.chartTheme === "dark" ? "#0C1516" : "#FFFFFF"}">
-              <img src="${svgDataUri(svg)}" alt="${esc(ch.title)}" style="${imgStyle}" />
+          ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(ch.renderError)}</div>`
+          : `<div class="chart-stage" style="background:${
+              state.chartTheme === "dark" ? "#0C1516" : "#FFFFFF"
+            }">
+              <img src="${svgDataUri(svg)}" alt="${esc(ch.title || "Chart")}" style="${zoomImgStyle(
+                state.chartZoom
+              )}" />
             </div>`
       }
 
       <div class="subcard">
-        <div class="subcard-title">Diagnóstico <code>vizctl lint-chart</code></div>
-        <div class="checks-list">${lintHtml}</div>
+        <div class="subcard-title">Diagnostics <code>vizctl lint-chart</code></div>
+        <div class="checks-list">${renderLintList(lintItems, "vizctl lint-chart")}</div>
+      </div>
+    </section>
+  `;
+}
+
+function renderExcalidrawTab(): string {
+  const ex = state.excalidraw;
+  if (!ex) {
+    return `
+      <section class="panel">
+        <div class="empty">
+          <p class="muted">No Excalidraw diagram loaded yet.</p>
+          <button class="btn btn-primary btn-sm" id="btn-rerender-excalidraw" ${state.busy ? "disabled" : ""}>
+            ${state.busy ? "Rendering..." : "Render demo Excalidraw"}
+          </button>
+        </div>
+      </section>
+    `;
+  }
+  const lintItems = ex.lintItems ?? [];
+
+  return `
+    <section class="panel">
+      <div class="toolbar">
+        <div class="btn-group">
+          <label class="field check-inline">
+            <input type="checkbox" id="chk-excalidraw-strict" ${state.excalidrawStrict ? "checked" : ""} ${
+              state.busy ? "disabled" : ""
+            } />
+            <span><code>--strict</code></span>
+          </label>
+        </div>
+        <div class="btn-group">
+          ${renderZoomButtons("data-excalidraw-zoom", state.excalidrawZoom)}
+        </div>
+        <div class="toolbar-right">
+          ${renderLintPill(Boolean(ex.lintOk), lintItems)}
+          <button class="btn btn-sm" id="btn-rerender-excalidraw" ${state.busy ? "disabled" : ""}>Re-render</button>
+        </div>
+      </div>
+
+      ${
+        ex.renderError
+          ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(ex.renderError)}</div>`
+          : `<div class="diagram-stage">
+              <img src="${svgDataUri(ex.svg)}" alt="${esc(
+                ex.title || "Excalidraw diagram"
+              )}" style="${zoomImgStyle(state.excalidrawZoom)}" />
+            </div>`
+      }
+
+      <div class="subcard">
+        <div class="subcard-title">Diagnostics <code>vizctl render-excalidraw</code> (E1–E7)</div>
+        <div class="checks-list">${renderLintList(lintItems, "vizctl render-excalidraw")}</div>
+      </div>
+    </section>
+  `;
+}
+
+function renderD2Tab(): string {
+  const d2 = state.d2;
+  if (!d2) {
+    return `
+      <section class="panel">
+        <div class="empty">
+          <p class="muted">No D2 diagram loaded yet.</p>
+          <button class="btn btn-primary btn-sm" id="btn-rerender-d2" ${state.busy ? "disabled" : ""}>
+            ${state.busy ? "Rendering..." : "Render demo D2"}
+          </button>
+        </div>
+      </section>
+    `;
+  }
+  const lintItems = d2.lintItems ?? [];
+
+  return `
+    <section class="panel">
+      <div class="toolbar">
+        <div class="btn-group">
+          <label class="field">
+            <span>Layout</span>
+            <select id="sel-d2-layout" ${state.busy ? "disabled" : ""}>
+              <option value="tala" ${state.d2Layout === "tala" ? "selected" : ""}>tala</option>
+              <option value="elk" ${state.d2Layout === "elk" ? "selected" : ""}>elk</option>
+              <option value="dagre" ${state.d2Layout === "dagre" ? "selected" : ""}>dagre</option>
+            </select>
+          </label>
+          <label class="field check-inline">
+            <input type="checkbox" id="chk-d2-sketch" ${state.d2Sketch ? "checked" : ""} ${
+              state.busy ? "disabled" : ""
+            } />
+            <span><code>--sketch</code></span>
+          </label>
+        </div>
+        <div class="btn-group">
+          ${renderZoomButtons("data-d2-zoom", state.d2Zoom)}
+        </div>
+        <div class="toolbar-right">
+          ${renderLintPill(Boolean(d2.lintOk), lintItems)}
+          <button class="btn btn-sm" id="btn-rerender-d2" ${state.busy ? "disabled" : ""}>Re-render</button>
+        </div>
+      </div>
+
+      ${
+        d2.renderError
+          ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(d2.renderError)}</div>`
+          : `<div class="diagram-stage">
+              <img src="${svgDataUri(d2.svg)}" alt="${esc(
+                d2.title || "D2 diagram"
+              )}" style="${zoomImgStyle(state.d2Zoom)}" />
+            </div>`
+      }
+
+      <div class="subcard">
+        <div class="subcard-title">Diagnostics <code>vizctl render-d2</code> (D1–D9)</div>
+        <div class="checks-list">${renderLintList(lintItems, "vizctl render-d2")}</div>
       </div>
     </section>
   `;
@@ -475,7 +823,7 @@ function renderChartTab(): string {
 function renderTokensTab(): string {
   const t = state.tokens;
   if (!t) {
-    return `<section class="panel"><p class="muted">Tokens ainda não carregados.</p></section>`;
+    return `<section class="panel"><p class="muted">No tokens loaded yet.</p></section>`;
   }
   const sem = t.semantic_light ?? {};
   const surfaces = t.chart_surfaces ?? {};
@@ -485,7 +833,7 @@ function renderTokensTab(): string {
     <div class="token-row">
       <span class="token-label">${esc(label)}</span>
       <div class="token-swatches">
-        ${colors
+        ${(colors ?? [])
           .map(
             (c) => `
             <span class="token-chip" title="${esc(c)}">
@@ -501,58 +849,107 @@ function renderTokensTab(): string {
   const seq = Array.isArray(pal.sequential) ? (pal.sequential as string[]) : [];
   const ord = (pal.ordinal ?? {}) as { light?: string[]; dark?: string[] };
   const div = (pal.diverging ?? {}) as { light?: string[]; dark?: string[] };
+  const ordLight = ord.light ?? [];
+  const ordDark = ord.dark ?? [];
+  const divLight = div.light ?? [];
+  const divDark = div.dark ?? [];
 
   return `
     <section class="panel">
       <div class="toolbar">
-        <strong>Perfil ativo: <code>${esc(t.profile ?? "default")}</code></strong>
+        <strong>Active profile: <code>${esc(t.profile ?? state.activeProfile ?? "default")}</code></strong>
         <span class="muted small">${esc(state.vizctlVersion)}</span>
       </div>
       <div class="subcard">
-        <div class="subcard-title">Semânticos (light)</div>
+        <div class="subcard-title">Semantic (light)</div>
         ${Object.entries(sem)
           .map(([k, v]) => swatchRow(k, [v]))
           .join("")}
       </div>
       <div class="subcard">
-        <div class="subcard-title">Superfícies de gráfico (light / dark)</div>
+        <div class="subcard-title">Chart surfaces (light / dark)</div>
         ${Object.entries(surfaces)
-          .map(([k, v]) => swatchRow(k, [v.light ?? "", v.dark ?? ""].filter(Boolean)))
+          .map(([k, v]) =>
+            swatchRow(k, [v?.light ?? "", v?.dark ?? ""].filter(Boolean))
+          )
           .join("")}
       </div>
       <div class="subcard">
-        <div class="subcard-title">Paletas</div>
+        <div class="subcard-title">Palettes</div>
         ${cat.length ? swatchRow("categorical", cat) : ""}
         ${seq.length ? swatchRow("sequential", seq) : ""}
-        ${ord.light?.length ? swatchRow("ordinal.light", ord.light) : ""}
-        ${ord.dark?.length ? swatchRow("ordinal.dark", ord.dark) : ""}
-        ${div.light?.length ? swatchRow("diverging.light", div.light) : ""}
-        ${div.dark?.length ? swatchRow("diverging.dark", div.dark) : ""}
+        ${ordLight.length ? swatchRow("ordinal.light", ordLight) : ""}
+        ${ordDark.length ? swatchRow("ordinal.dark", ordDark) : ""}
+        ${divLight.length ? swatchRow("diverging.light", divLight) : ""}
+        ${divDark.length ? swatchRow("diverging.dark", divDark) : ""}
       </div>
     </section>
   `;
 }
 
+function renderActiveTab(): string {
+  switch (state.tab) {
+    case "palette":
+      return renderPaletteTab();
+    case "chart":
+      return renderChartTab();
+    case "excalidraw":
+      return renderExcalidrawTab();
+    case "d2":
+      return renderD2Tab();
+    case "tokens":
+      return renderTokensTab();
+  }
+}
+
 function render() {
   const root = document.getElementById("root");
   if (!root) return;
-  const profileName = state.tokens?.profile ?? "default";
+  const profiles = getProfileOptions();
+  const currentProfile = state.activeProfile || state.tokens?.profile || "default";
+
+  const tabs: Array<{ id: TabId; label: string }> = [
+    { id: "palette", label: "Palette" },
+    { id: "chart", label: "Chart" },
+    { id: "excalidraw", label: "Excalidraw" },
+    { id: "d2", label: "D2" },
+    { id: "tokens", label: "Tokens" },
+  ];
+
   root.innerHTML = `
     <div class="shell">
       <header class="hdr">
         <div class="hdr-left">
           <span class="brand-dot"></span>
           <strong>vizctl</strong>
-          <span class="muted small">perfil: <code>${esc(profileName)}</code></span>
+          <select id="sel-profile" class="profile-select" aria-label="Token profile" ${
+            state.busy ? "disabled" : ""
+          }>
+            ${profiles
+              .map(
+                (p) =>
+                  `<option value="${esc(p)}" ${
+                    p === currentProfile ? "selected" : ""
+                  }>${esc(p)}</option>`
+              )
+              .join("")}
+          </select>
         </div>
         <nav class="tabs" role="tablist">
-          <button class="tab ${state.tab === "palette" ? "tab-active" : ""}" data-tab="palette">Paleta</button>
-          <button class="tab ${state.tab === "chart" ? "tab-active" : ""}" data-tab="chart">Gráfico</button>
-          <button class="tab ${state.tab === "tokens" ? "tab-active" : ""}" data-tab="tokens">Tokens</button>
+          ${tabs
+            .map(
+              (t) =>
+                `<button class="tab ${
+                  state.tab === t.id ? "tab-active" : ""
+                }" data-tab="${t.id}" role="tab" aria-selected="${
+                  state.tab === t.id
+                }">${t.label}</button>`
+            )
+            .join("")}
         </nav>
       </header>
       <main>
-        ${state.tab === "palette" ? renderPaletteTab() : state.tab === "chart" ? renderChartTab() : renderTokensTab()}
+        ${renderActiveTab()}
       </main>
       <footer class="ftr">
         <span id="status-toast" class="small muted">${esc(state.statusMsg)}</span>
@@ -564,12 +961,28 @@ function render() {
 }
 
 function bindEvents() {
+  const selProfile = document.getElementById(
+    "sel-profile"
+  ) as HTMLSelectElement | null;
+  if (selProfile) {
+    selProfile.onchange = () => {
+      void selectProfile(selProfile.value);
+    };
+  }
+
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
     btn.onclick = () => {
-      state.tab = btn.dataset.tab as "palette" | "chart" | "tokens";
+      const next = btn.dataset.tab as TabId;
+      state.tab = next;
       render();
-      if (state.tab === "chart" && !state.chart && state.caps.serverTools) {
-        void rerenderChart();
+      if (state.caps.serverTools) {
+        if (next === "chart" && !state.chart) {
+          void rerenderChart();
+        } else if (next === "excalidraw" && !state.excalidraw) {
+          void rerenderExcalidraw();
+        } else if (next === "d2" && !state.d2) {
+          void rerenderD2();
+        }
       }
     };
   });
@@ -590,10 +1003,10 @@ function bindEvents() {
     inp.oninput = () => {
       const idx = Number(inp.dataset.idx);
       state.colors[idx] = inp.value.toUpperCase();
-      const txt = document.querySelector<HTMLInputElement>(`.hex-input[data-idx="${idx}"]`);
+      const txt = document.querySelector<HTMLInputElement>(
+        `.hex-input[data-idx="${idx}"]`
+      );
       if (txt) txt.value = state.colors[idx];
-      document.querySelectorAll<HTMLSpanElement>(".cvd-row").forEach(() => {});
-      // Fast live update of CVD strip without losing input focus
       renderCvdOnly();
     };
     inp.onchange = () => {
@@ -615,7 +1028,7 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-remove]").forEach((btn) => {
     btn.onclick = () => {
       const idx = Number(btn.dataset.remove);
-      if (state.colors.length <= 2) return;
+      if ((state.colors ?? []).length <= 2) return;
       state.colors.splice(idx, 1);
       void revalidatePalette();
     };
@@ -624,7 +1037,7 @@ function bindEvents() {
   const selMode = document.getElementById("sel-mode") as HTMLSelectElement | null;
   if (selMode) {
     selMode.onchange = () => {
-      state.mode = selMode.value as "light" | "dark";
+      state.mode = selMode.value === "dark" ? "dark" : "light";
       state.surface = state.mode === "dark" ? "#0C1516" : "#FFFFFF";
       void revalidatePalette();
     };
@@ -632,7 +1045,7 @@ function bindEvents() {
   const selPairs = document.getElementById("sel-pairs") as HTMLSelectElement | null;
   if (selPairs) {
     selPairs.onchange = () => {
-      state.pairs = selPairs.value as "adjacent" | "all";
+      state.pairs = selPairs.value === "all" ? "all" : "adjacent";
       void revalidatePalette();
     };
   }
@@ -670,17 +1083,25 @@ function bindEvents() {
   const btnAttach = document.getElementById("btn-attach-ctx");
   if (btnAttach) {
     btnAttach.onclick = async () => {
-      const summary = `Paleta vizctl (${state.mode}, ${state.ordinal ? "ordinal" : state.pairs}, superfície ${state.surface}): ${state.colors.join(", ")} — ${state.paletteResult?.ok ? "OK" : "FALHA"}`;
+      const summary = `vizctl palette (${state.mode}, ${
+        state.ordinal ? "ordinal" : state.pairs
+      }, surface ${state.surface}): ${(state.colors ?? []).join(", ")} — ${
+        state.paletteResult?.ok ? "OK" : "FAIL"
+      }`;
       await app.updateModelContext({
         content: [
           {
             type: "text",
             text: summary,
-            _meta: { "com.google.antigravity/ui": { label: `Paleta (${state.colors.length} cores)` } },
+            _meta: {
+              "com.google.antigravity/ui": {
+                label: `Palette (${(state.colors ?? []).length} colors)`,
+              },
+            },
           },
         ],
       });
-      setStatus("Paleta anexada à próxima mensagem.");
+      setStatus("Palette attached to context.");
     };
   }
 
@@ -693,43 +1114,117 @@ function bindEvents() {
         content: [
           {
             type: "text",
-            text: `Testei esta paleta no vizctl (${state.mode}, ${state.ordinal ? "ordinal" : state.pairs}, superfície ${state.surface}): ${state.colors.join(", ")} — status: ${status}. O que você acha?`,
+            text: `Validated this palette in vizctl (${state.mode}, ${
+              state.ordinal ? "ordinal" : state.pairs
+            }, surface ${state.surface}): ${(state.colors ?? []).join(
+              ", "
+            )} — status: ${status}. Thoughts?`,
           },
         ],
       });
-      setStatus("Mensagem enviada no chat.");
+      setStatus("Sent to chat.");
     };
   }
 
-  document.querySelectorAll<HTMLButtonElement>("[data-chart-theme]").forEach((btn) => {
-    btn.onclick = () => {
-      state.chartTheme = btn.dataset.chartTheme as "light" | "dark";
-      render();
-    };
-  });
+  // Chart controls
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-chart-theme]")
+    .forEach((btn) => {
+      btn.onclick = () => {
+        state.chartTheme = btn.dataset.chartTheme === "dark" ? "dark" : "light";
+        render();
+      };
+    });
   document.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((btn) => {
     btn.onclick = () => {
-      state.chartZoom = btn.dataset.zoom as "fit" | "100" | "125" | "150";
+      state.chartZoom = btn.dataset.zoom as ZoomLevel;
       render();
     };
   });
-  const btnRerender = document.getElementById("btn-rerender-chart");
-  if (btnRerender) {
-    btnRerender.onclick = () => {
+  const btnRerenderChart = document.getElementById("btn-rerender-chart");
+  if (btnRerenderChart) {
+    btnRerenderChart.onclick = () => {
       void rerenderChart();
+    };
+  }
+
+  // Excalidraw controls
+  const chkExStrict = document.getElementById(
+    "chk-excalidraw-strict"
+  ) as HTMLInputElement | null;
+  if (chkExStrict) {
+    chkExStrict.onchange = () => {
+      state.excalidrawStrict = chkExStrict.checked;
+      void rerenderExcalidraw();
+    };
+  }
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-excalidraw-zoom]")
+    .forEach((btn) => {
+      btn.onclick = () => {
+        state.excalidrawZoom = btn.dataset.excalidrawZoom as ZoomLevel;
+        render();
+      };
+    });
+  const btnRerenderEx = document.getElementById("btn-rerender-excalidraw");
+  if (btnRerenderEx) {
+    btnRerenderEx.onclick = () => {
+      void rerenderExcalidraw();
+    };
+  }
+
+  // D2 controls
+  const selD2Layout = document.getElementById(
+    "sel-d2-layout"
+  ) as HTMLSelectElement | null;
+  if (selD2Layout) {
+    selD2Layout.onchange = () => {
+      state.d2Layout = selD2Layout.value as D2Layout;
+      void rerenderD2();
+    };
+  }
+  const chkD2Sketch = document.getElementById(
+    "chk-d2-sketch"
+  ) as HTMLInputElement | null;
+  if (chkD2Sketch) {
+    chkD2Sketch.onchange = () => {
+      state.d2Sketch = chkD2Sketch.checked;
+      void rerenderD2();
+    };
+  }
+  document
+    .querySelectorAll<HTMLButtonElement>("[data-d2-zoom]")
+    .forEach((btn) => {
+      btn.onclick = () => {
+        state.d2Zoom = btn.dataset.d2Zoom as ZoomLevel;
+        render();
+      };
+    });
+  const btnRerenderD2 = document.getElementById("btn-rerender-d2");
+  if (btnRerenderD2) {
+    btnRerenderD2.onclick = () => {
+      void rerenderD2();
     };
   }
 }
 
 function renderCvdOnly() {
   const strips = document.querySelectorAll<HTMLDivElement>(".cvd-strip");
-  const keys: Array<keyof typeof CVD_MATRICES> = ["normal", "protan", "deutan", "tritan"];
+  const keys: Array<keyof typeof CVD_MATRICES> = [
+    "normal",
+    "protan",
+    "deutan",
+    "tritan",
+  ];
+  const colors = state.colors ?? [];
   strips.forEach((strip, rowIdx) => {
     const key = keys[rowIdx];
-    strip.innerHTML = state.colors
+    strip.innerHTML = colors
       .map((c) => {
         const sim = simulateHex(c, key);
-        return `<span class="cvd-chip" style="background:${sim}" title="${c} -> ${sim}"></span>`;
+        return `<span class="cvd-chip" style="background:${sim}" title="${esc(
+          c
+        )} -> ${sim}"></span>`;
       })
       .join("");
   });
@@ -740,6 +1235,9 @@ app.ontoolinput = ({ arguments: args }) => {
   if (!args) return;
   if (typeof args.mode === "string") {
     state.mode = args.mode === "dark" ? "dark" : "light";
+  }
+  if (typeof args.profile === "string" && args.profile.trim()) {
+    state.activeProfile = args.profile.trim();
   }
   render();
 };

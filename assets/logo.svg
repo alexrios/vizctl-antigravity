@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="vizctl logo">
+  <!-- Stylized chart bars (Okabe-Ito blue & teal) -->
+  <rect x="16" y="72" width="22" height="40" rx="5" fill="#0072B2" />
+  <rect x="53" y="54" width="22" height="58" rx="5" fill="#009E73" />
+  <rect x="90" y="38" width="22" height="74" rx="5" fill="#0072B2" />
+  <!-- Ascending node connector (Okabe-Ito vermilion) -->
+  <path d="M 27 48 L 64 30 L 101 20" fill="none" stroke="#D55E00" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="27" cy="48" r="7.5" fill="#D55E00" />
+  <circle cx="64" cy="30" r="7.5" fill="#D55E00" />
+  <circle cx="101" cy="20" r="7.5" fill="#D55E00" />
+</svg>
