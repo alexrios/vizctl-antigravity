@@ -1,0 +1,22 @@
+[tasks.build-ui]
+description = "Bundle @modelcontextprotocol/ext-apps UI into server/app.html"
+run = "cd ui && bun run build.ts"
+
+[tasks.build]
+description = "Build the Go MCP App server binary"
+depends = ["build-ui"]
+run = "mkdir -p bin && cd server && go build -o ../bin/vizctl-antigravity-mcp ."
+
+[tasks.install]
+description = "Build and install the plugin into ~/.gemini/config/plugins/vizctl-antigravity"
+depends = ["build"]
+run = '''
+dest="$HOME/.gemini/config/plugins/vizctl-antigravity"
+mkdir -p "$dest/bin"
+cp plugin.json mcp_config.json README.md "$dest/"
+cp bin/run.sh "$dest/bin/run.sh"
+chmod +x "$dest/bin/run.sh"
+install -m 0755 bin/vizctl-antigravity-mcp "$dest/bin/vizctl-antigravity-mcp.new"
+mv -f "$dest/bin/vizctl-antigravity-mcp.new" "$dest/bin/vizctl-antigravity-mcp"
+echo "Installed plugin into $dest"
+'''
