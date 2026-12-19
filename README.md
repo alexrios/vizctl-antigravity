@@ -2,6 +2,14 @@
 
 Optional interactive **MCP App** plugin for Antigravity built on top of [`alexrios/vizctl`](https://github.com/alexrios/vizctl), keeping `vizctl` itself 100% pure Go with zero JavaScript or TypeScript dependencies.
 
+## Preview
+
+| Palette & CVD Simulation | Chart (Dark Mode) |
+| --- | --- |
+| ![Palette tab showing swatches, Viénot CVD simulation strips, and five passing vizctl validate-palette checks](images/ui-palette.png)<br>*Interactive swatches, Viénot CVD strips, and live `validate-palette` checks.* | ![Chart tab in dark mode showing Light/Dark toggle, zoom pills, LINT OK badge, and dark Vega-Lite bar chart](images/ui-chart-dark.png)<br>*Light/Dark toggle, zoom controls, `LINT OK`, and Vega-Lite dark render.* |
+| **Excalidraw (`--strict`)** | **D2 (`tala` / `elk` / `dagre`)** |
+| ![Excalidraw tab showing --strict toggle, LINT OK badge, and hand-drawn architecture delta diagram](images/ui-excalidraw.png)<br>*Live SVG preview with `--strict` toggle and `E1`–`E7` diagnostics.* | ![D2 tab showing tala layout selector, --sketch toggle, LINT OK badge, and C4 outbox diagram](images/ui-d2.png)<br>*Layout switcher, `--sketch` toggle, and `D1`–`D9` diagnostics.* |
+
 ## Scope and Boundary
 
 - **`alexrios/vizctl` (pure-Go CLI + skills):** primary engine for rendering, linting, `leak-check`, CI workflows, and file generation.
