@@ -1,6 +1,6 @@
 # vizctl-antigravity
 
-Optional interactive **MCP App** plugin for Antigravity built on top of [`alexrios/vizctl`](https://github.com/alexrios/vizctl), keeping `vizctl` itself 100% pure Go with zero JavaScript or TypeScript dependencies.
+Interactive **MCP App** plugin for Antigravity built on top of [`alexrios/vizctl`](https://github.com/alexrios/vizctl). This repository ships only the TypeScript/HTML UI bundle (`dist/app.html`) and Antigravity plugin manifests — zero Go code and zero compiled binaries — while delegating the MCP stdio runtime directly to `vizctl mcp --app-html`.
 
 ## Preview
 
@@ -12,13 +12,13 @@ Optional interactive **MCP App** plugin for Antigravity built on top of [`alexri
 
 ## Scope and Boundary
 
-- **`alexrios/vizctl` (pure-Go CLI + skills):** primary engine for rendering, linting, `leak-check`, CI workflows, and file generation.
-- **`vizctl-antigravity` (this repository):** opt-in interactive MCP App UI (`ui://vizctl-antigravity/app.html`, SEP-1865 / `@modelcontextprotocol/ext-apps`) for visual exploration inside Antigravity.
+- **`alexrios/vizctl` (pure-Go CLI + MCP server):** rendering, linting, `leak-check`, CI workflows, file generation, and the native `vizctl mcp` stdio server.
+- **`vizctl-antigravity` (this repository):** pure TypeScript/HTML UI (`ui://vizctl/app.html`, SEP-1865 / `@modelcontextprotocol/ext-apps`) plus cross-platform plugin manifests. No Go toolchain or platform-specific binary lives here.
 
 ## Requirements
 
-- `vizctl >= 0.7.1` installed on `PATH` (or at `~/.local/bin/vizctl`).
-- Go 1.24+ (to build the MCP server) and Bun (only when modifying `ui/`).
+- `vizctl >= 0.8.0` installed on `PATH` (provides `vizctl mcp --app-html`).
+- Bun (only when modifying `ui/`; `dist/app.html` is committed so installing the plugin requires no build tools).
 
 ## Named Profiles
 
@@ -29,6 +29,8 @@ The UI header includes a live profile selector backed by `vizctl`'s named profil
 - Switching profiles invokes `select_profile_app`, updating active design tokens, palette checks, and chart previews in place.
 
 ## Tools
+
+Served by `vizctl mcp --app-html ${PLUGIN_ROOT}/dist/app.html`:
 
 | Tool | Visibility | Surface | Purpose |
 | --- | --- | --- | --- |
@@ -47,11 +49,9 @@ The UI header includes a live profile selector backed by `vizctl`'s named profil
 
 ```sh
 cd ui && bun install   # once, or whenever editing ui/
-mise run install       # bundles ui -> server/app.html, builds Go binary, installs plugin
+mise run install       # bundles ui -> dist/app.html and installs the plugin
 ```
 
-`mise run install` copies `plugin.json`, `mcp_config.json`, `README.md`, `assets/`, `bin/run.sh`, and `bin/vizctl-antigravity-mcp` into `~/.gemini/config/plugins/vizctl-antigravity`.
+`mise run install` copies `plugin.json`, `mcp_config.json`, `README.md`, `assets/`, and `dist/app.html` into `~/.gemini/config/plugins/vizctl-antigravity` and removes any legacy `bin/` directory.
 
-`server/app.html` is committed as a single self-contained generated asset so Go builds require no Node or Bun when the UI has not changed.
-
-For fast UI iteration without rebuilding the Go binary, set `VIZCTL_ANTIGRAVITY_APP_HTML` to `server/app.html`.
+`dist/app.html` is committed as a single self-contained, cross-platform asset so installing the plugin needs no Node, Bun, or Go toolchain.

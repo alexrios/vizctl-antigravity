@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "ui": {
-      "command": "bash",
-      "args": ["${PLUGIN_ROOT}/bin/run.sh"]
+      "command": "vizctl",
+      "args": ["mcp", "--app-html", "${PLUGIN_ROOT}/dist/app.html"]
     }
   }
 }

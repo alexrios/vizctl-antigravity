@@ -232,7 +232,7 @@ function getProfileOptions(): string[] {
   return out;
 }
 
-const app = new App({ name: "vizctl-antigravity", version: "0.2.0" }, {});
+const app = new App({ name: "vizctl-antigravity", version: "0.3.0" }, {});
 
 function applyPayload(data: LabPayload | undefined, preserveTab = false) {
   if (!data) return;

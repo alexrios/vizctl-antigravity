@@ -1,7 +1,7 @@
 {
   "name": "vizctl-antigravity",
   "displayName": "vizctl for Antigravity",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Interactive Antigravity MCP App companion for vizctl with live named-profile switching, palette and CVD validation, and inline Vega-Lite, Excalidraw, and D2 previews.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/alexrios/vizctl-antigravity",
