@@ -37,6 +37,23 @@ This repository tracks a prebuilt `dist/app.html` bundle, so end-user installati
 2. Enable `vizctl-antigravity` in Antigravity and refresh MCP servers so Antigravity loads the new manifest and `dist/app.html`.
 3. Verify the installation in Antigravity by running the `open_vizctl` tool or any `preview_*` tool.
 
+## Agent setup
+
+Paste this prompt into your coding agent for first-time setup:
+
+```text
+Set up `vizctl-antigravity` (`v0.3.0`, https://github.com/alexrios/vizctl-antigravity) as an Antigravity MCP App plugin on this workstation.
+
+1. Verify `vizctl` is on `PATH` at version `>= 0.8.0` by running `vizctl version` and `vizctl mcp --help`. If `vizctl` is missing or older than `0.8.0`, stop and ask me to install or upgrade `vizctl` from https://github.com/alexrios/vizctl first.
+2. Clone the repository at tag `v0.3.0` (detached HEAD is expected; upgrade later with `git fetch --tags && git checkout <new-tag>`):
+   - `git clone --branch v0.3.0 https://github.com/alexrios/vizctl-antigravity.git ~/dev/vizctl-antigravity`
+3. Install the prebuilt plugin into `~/.gemini/config/plugins/vizctl-antigravity/` from `~/dev/vizctl-antigravity` (no Bun, Node, Go, or `mise` toolchain required):
+   - `dest="$HOME/.gemini/config/plugins/vizctl-antigravity"`
+   - `mkdir -p "$dest/dist" && rm -rf "$dest/bin" "$dest/assets"`
+   - `cp plugin.json mcp_config.json README.md "$dest/" && cp -r assets "$dest/" && cp dist/app.html "$dest/dist/app.html"`
+4. Verify the MCP server starts cleanly with `vizctl mcp --app-html ~/.gemini/config/plugins/vizctl-antigravity/dist/app.html` (for example, send an MCP `initialize` request over stdio or confirm it starts without error and exit cleanly), check that `plugin.json`, `mcp_config.json`, `assets/`, and `dist/app.html` exist in `~/.gemini/config/plugins/vizctl-antigravity/`, and report the status to me (including a reminder to enable `vizctl-antigravity` and refresh MCP servers in Antigravity if it does not appear automatically).
+```
+
 ## Preview
 
 The UI provides five tabs: `Palette`, `Chart`, `Excalidraw`, `D2`, and `Tokens`. The `Tokens` tab displays the active profile name, `vizctl` version, semantic light tokens, light and dark chart surfaces, and categorical, sequential, ordinal, and diverging palettes.
