@@ -93,23 +93,23 @@ const PRESETS: Record<
   string,
   { label: string; mode: "light" | "dark"; surface: string; colors: string[] }
 > = {
-  defaultVizctl: {
-    label: "Default vizctl",
+  defaultLight: {
+    label: "Default Light",
     mode: "light",
     surface: "#FFFFFF",
     colors: ["#0072B2", "#D55E00", "#009E73", "#C026D3", "#A16207", "#0284C7"],
   },
-  flipcarsLight: {
-    label: "FlipCars Light",
+  neutralDark: {
+    label: "Neutral Dark",
+    mode: "dark",
+    surface: "#0F172A",
+    colors: ["#109B80", "#D45A37", "#4F7DF7", "#BA8100", "#0B9AD8", "#BE3B73"],
+  },
+  okabeIto: {
+    label: "Okabe-Ito",
     mode: "light",
     surface: "#FFFFFF",
-    colors: ["#00826B", "#B34323", "#194BE5", "#B87C00", "#0284C7", "#9D174D"],
-  },
-  flipcarsDark: {
-    label: "FlipCars Dark",
-    mode: "dark",
-    surface: "#0C1516",
-    colors: ["#109B80", "#D45A37", "#4F7DF7", "#BA8100", "#0B9AD8", "#BE3B73"],
+    colors: ["#0072B2", "#D55E00", "#009E73", "#9A6700", "#CC79A7"],
   },
 };
 
@@ -117,7 +117,7 @@ const state = {
   tab: "palette" as TabId,
   activeProfile: "default",
   availableProfiles: ["default"] as string[],
-  colors: [...PRESETS.defaultVizctl.colors],
+  colors: [...PRESETS.defaultLight.colors],
   mode: "light" as "light" | "dark",
   pairs: "adjacent" as "adjacent" | "all",
   ordinal: false,
@@ -254,7 +254,10 @@ function applyPayload(data: LabPayload | undefined, preserveTab = false) {
     state.pairs = data.palette.pairs === "all" ? "all" : "adjacent";
     state.ordinal = Boolean(data.palette.ordinal);
     state.surface =
-      data.palette.surface || (state.mode === "dark" ? "#0C1516" : "#FFFFFF");
+      data.palette.surface ||
+      (state.mode === "dark"
+        ? state.tokens?.chart_surfaces?.surface?.dark || "#0F172A"
+        : state.tokens?.chart_surfaces?.surface?.light || "#FFFFFF");
   }
   if (data.chart) {
     state.chart = data.chart;
@@ -520,7 +523,9 @@ function renderPaletteTab(): string {
   const badgeText = res ? (res.ok ? "OK" : "FAIL") : "—";
   const surfaceBg =
     normalizeHex(state.surface) ??
-    (state.mode === "dark" ? "#0C1516" : "#FFFFFF");
+    (state.mode === "dark"
+      ? state.tokens?.chart_surfaces?.surface?.dark || "#0F172A"
+      : state.tokens?.chart_surfaces?.surface?.light || "#FFFFFF");
 
   const swatchesHtml = colors
     .map(
@@ -688,7 +693,9 @@ function renderChartTab(): string {
         ch.renderError
           ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(ch.renderError)}</div>`
           : `<div class="chart-stage" style="background:${
-              state.chartTheme === "dark" ? "#0C1516" : "#FFFFFF"
+              state.chartTheme === "dark"
+                ? state.tokens?.chart_surfaces?.surface?.dark || "#0F172A"
+                : state.tokens?.chart_surfaces?.surface?.light || "#FFFFFF"
             }">
               <img src="${svgDataUri(svg)}" alt="${esc(ch.title || "Chart")}" style="${zoomImgStyle(
                 state.chartZoom
@@ -1038,7 +1045,10 @@ function bindEvents() {
   if (selMode) {
     selMode.onchange = () => {
       state.mode = selMode.value === "dark" ? "dark" : "light";
-      state.surface = state.mode === "dark" ? "#0C1516" : "#FFFFFF";
+      state.surface =
+        state.mode === "dark"
+          ? state.tokens?.chart_surfaces?.surface?.dark || "#0F172A"
+          : state.tokens?.chart_surfaces?.surface?.light || "#FFFFFF";
       void revalidatePalette();
     };
   }
