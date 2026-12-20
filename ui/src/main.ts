@@ -1101,7 +1101,7 @@ function renderIsoTab(): string {
       ${
         iso.renderError
           ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(iso.renderError)}</div>`
-          : `<div class="diagram-stage" id="iso-svg-host" data-step-index="${idx}" style="padding:8px;overflow:auto;">${stepSvg}</div>
+          : `<div class="diagram-stage" id="iso-svg-host" data-step-index="${idx}" style="padding:8px;overflow:auto;"></div>
              <div class="subcard" id="iso-inspector">
                <div class="subcard-title" id="iso-ins-kicker">${tr.inspector}</div>
                <strong id="iso-ins-title">${esc(stepTitle)}</strong>
@@ -1573,11 +1573,86 @@ function bindEvents() {
   }
 }
 
+const ALLOWED_SVG_TAGS = new Set([
+  "svg",
+  "g",
+  "defs",
+  "lineargradient",
+  "radialgradient",
+  "stop",
+  "filter",
+  "fegaussianblur",
+  "fedropshadow",
+  "feoffset",
+  "fecolormatrix",
+  "feflood",
+  "fecomposite",
+  "femerge",
+  "femergenode",
+  "clippath",
+  "mask",
+  "pattern",
+  "path",
+  "polygon",
+  "polyline",
+  "rect",
+  "circle",
+  "ellipse",
+  "line",
+  "text",
+  "tspan",
+  "title",
+  "desc",
+]);
+
+function sanitizeSvgFragment(raw: string): SVGSVGElement | null {
+  if (!raw || typeof DOMParser === "undefined") return null;
+  const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
+  if (doc.querySelector("parsererror")) return null;
+  const root = doc.documentElement;
+  if (!root || root.localName.toLowerCase() !== "svg") return null;
+
+  const walk = (node: Element) => {
+    for (const child of Array.from(node.children)) {
+      const tag = child.localName.toLowerCase();
+      if (!ALLOWED_SVG_TAGS.has(tag)) {
+        child.remove();
+        continue;
+      }
+      walk(child);
+    }
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (name.startsWith("on")) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if ((name === "href" || name === "xlink:href") && !val.trim().startsWith("#")) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "style" && /url\s*\(\s*['"]?\s*(?!#)/i.test(val)) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+    }
+  };
+  walk(root);
+  return root as unknown as SVGSVGElement;
+}
+
 function startIsoRuntime() {
   const host = document.getElementById("iso-svg-host");
   if (!host || !state.iso) return;
   const steps = getIsoSteps(state.iso);
   const activeStep = steps[Math.max(0, Math.min(steps.length - 1, state.isoActiveStep))];
+  const stepSvg = activeStep.svg || state.iso.svg || "";
+  const cleanSvg = sanitizeSvgFragment(stepSvg);
+  host.replaceChildren();
+  if (cleanSvg) {
+    host.appendChild(document.importNode(cleanSvg, true));
+  }
   const svg = host.querySelector<SVGSVGElement>("svg");
   const packetLayer = host.querySelector<SVGGElement>("#viz-packets, .iso-packets");
   const scene = activeStep.scene ?? activeStep.spec?.scene ?? state.iso.spec?.scene;
