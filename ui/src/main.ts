@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-type TabId = "palette" | "chart" | "excalidraw" | "d2" | "tokens";
+type TabId = "palette" | "chart" | "excalidraw" | "d2" | "iso" | "tokens";
 type ZoomLevel = "fit" | "100" | "125" | "150";
 type D2Layout = "tala" | "elk" | "dagre";
 
@@ -77,6 +77,76 @@ type TokenProfile = {
   table_dark?: Record<string, string>;
 };
 
+type IsoEntity = {
+  id: string;
+  kind: string;
+  label: string;
+  sublabel?: string;
+  badge?: { text: string; tone?: string };
+  replicas?: number;
+  delta?: string;
+  detail?: string;
+};
+
+type IsoLink = {
+  id: string;
+  from: string;
+  to: string;
+  protocol?: string;
+  style?: string;
+  detail?: string;
+};
+
+type IsoFlow = {
+  id: string;
+  label: string;
+  route: string[];
+  tone?: string;
+  rate?: number;
+  bounce?: boolean;
+};
+
+type IsoScene = {
+  entities?: IsoEntity[];
+  links?: IsoLink[];
+  flows?: IsoFlow[];
+};
+
+type IsoSpec = {
+  lang?: string;
+  layout?: string;
+  metrics?: Array<{ label: string; value: string; tone?: string }>;
+  legend?: Array<{ kind: string; label: string }>;
+  scene?: IsoScene;
+};
+
+type IsoStep = {
+  id: string;
+  label: string;
+  title: string;
+  summary?: string;
+  metrics?: Array<{ label: string; value: string; tone?: string }>;
+  legend?: Array<{ kind: string; label: string }>;
+  changes?: string[];
+  svg: string;
+  spec?: IsoSpec;
+  scene?: IsoScene;
+};
+
+type IsoResult = {
+  title: string;
+  summary?: string;
+  lang?: string;
+  specJson: string;
+  spec?: IsoSpec;
+  svg: string;
+  steps?: IsoStep[];
+  lintOk: boolean;
+  lintRaw: string;
+  lintItems: LintItem[];
+  renderError?: string;
+};
+
 type LabPayload = {
   activeTab?: TabId;
   activeProfile?: string;
@@ -87,6 +157,7 @@ type LabPayload = {
   chart?: ChartResult;
   excalidraw?: ExcalidrawResult;
   d2?: D2Result;
+  iso?: IsoResult;
 };
 
 const PRESETS: Record<
@@ -133,6 +204,11 @@ const state = {
   d2Layout: "tala" as D2Layout,
   d2Sketch: false,
   d2Zoom: "fit" as ZoomLevel,
+  iso: null as IsoResult | null,
+  isoActiveStep: 0,
+  isoActiveFlow: "all",
+  isoPlaying: true,
+  isoRafId: 0,
   tokens: null as TokenProfile | null,
   vizctlVersion: "",
   busy: false,
@@ -232,7 +308,7 @@ function getProfileOptions(): string[] {
   return out;
 }
 
-const app = new App({ name: "vizctl-antigravity", version: "0.3.0" }, {});
+const app = new App({ name: "vizctl-antigravity", version: "0.4.0" }, {});
 
 function applyPayload(data: LabPayload | undefined, preserveTab = false) {
   if (!data) return;
@@ -277,6 +353,11 @@ function applyPayload(data: LabPayload | undefined, preserveTab = false) {
     }
     state.d2Sketch = Boolean(data.d2.sketch);
   }
+  if (data.iso) {
+    state.iso = data.iso;
+    state.isoActiveStep = 0;
+    state.isoActiveFlow = "all";
+  }
   if (!preserveTab && data.activeTab) {
     state.tab = data.activeTab;
   }
@@ -319,6 +400,37 @@ async function selectProfile(profile: string) {
     }
   } catch (err) {
     setStatus(`Failed to switch profile: ${String(err)}`);
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function rerenderIso() {
+  if (!state.caps.serverTools) {
+    setStatus("Server tools unavailable in this surface.");
+    return;
+  }
+  state.busy = true;
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: "render_iso_app",
+      arguments: {
+        spec: state.iso?.specJson || "",
+      },
+    });
+    const sc = (res as { structuredContent?: LabPayload }).structuredContent;
+    if (sc?.iso) {
+      state.iso = sc.iso;
+      state.isoActiveStep = 0;
+      state.isoActiveFlow = "all";
+      setStatus("2.5D Iso diagram rendered by vizctl.");
+    } else if (sc) {
+      applyPayload(sc, true);
+    }
+  } catch (err) {
+    setStatus(`Iso render error: ${String(err)}`);
   } finally {
     state.busy = false;
     render();
@@ -827,6 +939,184 @@ function renderD2Tab(): string {
   `;
 }
 
+function isoStrings(lang?: string) {
+  const pt = String(lang ?? "").toLowerCase().startsWith("pt");
+  return pt
+    ? {
+        allFlows: "Todos os fluxos",
+        pause: "Pausar",
+        play: "Reproduzir",
+        rerender: "Re-renderizar",
+        prev: "Anterior",
+        next: "Próximo",
+        inspector: "Inspetor",
+        component: "Componente",
+        link: "Conexão",
+        hint: "Clique em qualquer componente ou conexão para inspecionar seu papel e protocolo.",
+        noNotes: "Sem notas adicionais.",
+        connects: "Conecta",
+        to: "a",
+        changes: "Mudanças",
+        diagnostics: "Diagnósticos",
+      }
+    : {
+        allFlows: "All flows",
+        pause: "Pause",
+        play: "Play",
+        rerender: "Re-render",
+        prev: "Prev",
+        next: "Next",
+        inspector: "Inspector",
+        component: "Component",
+        link: "Link",
+        hint: "Click any component or link to inspect its role and protocol.",
+        noNotes: "No extra notes provided.",
+        connects: "Connects",
+        to: "to",
+        changes: "Changes",
+        diagnostics: "Diagnostics",
+      };
+}
+
+function getIsoSteps(iso: IsoResult): IsoStep[] {
+  if (Array.isArray(iso.steps) && iso.steps.length > 0) {
+    return iso.steps;
+  }
+  return [
+    {
+      id: "step-1",
+      label: iso.title || "Overview",
+      title: iso.title || "2.5D Iso",
+      summary: iso.summary,
+      metrics: iso.spec?.metrics,
+      legend: iso.spec?.legend,
+      svg: iso.svg,
+      spec: iso.spec,
+      scene: iso.spec?.scene,
+    },
+  ];
+}
+
+function changeChipClass(change: string): string {
+  const t = change.trim();
+  if (t.startsWith("+")) return "pill-pass";
+  if (t.startsWith("~")) return "pill-info";
+  if (t.startsWith("-") || t.startsWith("×")) return "pill-fail";
+  return "pill-warn";
+}
+
+function renderIsoTab(): string {
+  const iso = state.iso;
+  if (!iso) {
+    return `
+      <section class="panel">
+        <div class="empty">
+          <p class="muted">No 2.5D isometric diagram loaded yet.</p>
+          <button class="btn btn-primary btn-sm" id="btn-rerender-iso" ${state.busy ? "disabled" : ""}>
+            ${state.busy ? "Rendering..." : "Render demo 2.5D Iso"}
+          </button>
+        </div>
+      </section>
+    `;
+  }
+  const steps = getIsoSteps(iso);
+  const idx = Math.max(0, Math.min(steps.length - 1, state.isoActiveStep));
+  state.isoActiveStep = idx;
+  const activeStep = steps[idx];
+  const lang = iso.lang || iso.spec?.lang || "en";
+  const tr = isoStrings(lang);
+
+  const lintItems = iso.lintItems ?? [];
+  const activeScene = activeStep.scene ?? activeStep.spec?.scene ?? iso.spec?.scene;
+  const flows = activeScene?.flows ?? [];
+  const metrics = activeStep.metrics ?? iso.spec?.metrics ?? [];
+  const changes = activeStep.changes ?? [];
+  const stepTitle = activeStep.title || iso.title;
+  const stepSummary = activeStep.summary ?? iso.summary ?? "";
+  const stepSvg = activeStep.svg || iso.svg;
+
+  const stepperHtml =
+    steps.length > 1
+      ? `<div class="toolbar" id="iso-stepper">
+           <div class="btn-group">
+             <button class="btn btn-sm" id="btn-iso-prev" ${idx <= 0 ? "disabled" : ""}>← ${tr.prev}</button>
+             ${steps
+               .map(
+                 (s, i) =>
+                   `<button class="btn btn-sm ${i === idx ? "btn-active" : ""}" data-iso-step="${i}">${i + 1}. ${esc(s.label || s.title || s.id)}</button>`
+               )
+               .join("")}
+             <button class="btn btn-sm" id="btn-iso-next" ${idx >= steps.length - 1 ? "disabled" : ""}>${tr.next} →</button>
+           </div>
+           <span class="small muted">${idx + 1} / ${steps.length}</span>
+         </div>`
+      : "";
+
+  const changesHtml = changes.length
+    ? `<div class="actions-row" id="iso-changes">
+         <span class="small muted">${tr.changes}:</span>
+         ${changes
+           .map((c) => `<span class="pill ${changeChipClass(c)}">${esc(c)}</span>`)
+           .join("")}
+       </div>`
+    : "";
+
+  return `
+    <section class="panel">
+      ${stepperHtml}
+      <div class="toolbar">
+        <div class="btn-group">
+          ${
+            flows.length
+              ? `<button class="btn btn-sm ${state.isoActiveFlow === "all" ? "btn-active" : ""}" data-iso-flow="all">${tr.allFlows}</button>` +
+                flows
+                  .map(
+                    (f) =>
+                      `<button class="btn btn-sm ${state.isoActiveFlow === f.id ? "btn-active" : ""}" data-iso-flow="${esc(f.id)}">${esc(f.label)}</button>`
+                  )
+                  .join("")
+              : ""
+          }
+        </div>
+        <div class="toolbar-right">
+          ${flows.length ? `<button class="btn btn-sm" id="btn-iso-play">${state.isoPlaying ? tr.pause : tr.play}</button>` : ""}
+          ${renderLintPill(Boolean(iso.lintOk), lintItems)}
+          <button class="btn btn-sm" id="btn-rerender-iso" ${state.busy ? "disabled" : ""}>${tr.rerender}</button>
+        </div>
+      </div>
+
+      ${changesHtml}
+
+      ${
+        metrics.length
+          ? `<div class="actions-row">${metrics
+              .map(
+                (m) =>
+                  `<span class="token-chip"><strong>${esc(m.label)}:</strong> <code>${esc(m.value)}</code></span>`
+              )
+              .join("")}</div>`
+          : ""
+      }
+
+      ${
+        iso.renderError
+          ? `<div class="subcard"><span class="pill pill-fail">ERROR</span> ${esc(iso.renderError)}</div>`
+          : `<div class="diagram-stage" id="iso-svg-host" data-step-index="${idx}" style="padding:8px;overflow:auto;">${stepSvg}</div>
+             <div class="subcard" id="iso-inspector">
+               <div class="subcard-title" id="iso-ins-kicker">${tr.inspector}</div>
+               <strong id="iso-ins-title">${esc(stepTitle)}</strong>
+               <span class="small muted" id="iso-ins-body">${esc(stepSummary || tr.hint)}</span>
+             </div>`
+      }
+
+      <div class="subcard">
+        <div class="subcard-title">${tr.diagnostics} <code>vizctl render-iso</code> (I1–I4)</div>
+        <div class="checks-list">${renderLintList(lintItems, "vizctl render-iso")}</div>
+      </div>
+    </section>
+  `;
+}
+
 function renderTokensTab(): string {
   const t = state.tokens;
   if (!t) {
@@ -904,6 +1194,8 @@ function renderActiveTab(): string {
       return renderExcalidrawTab();
     case "d2":
       return renderD2Tab();
+    case "iso":
+      return renderIsoTab();
     case "tokens":
       return renderTokensTab();
   }
@@ -920,6 +1212,7 @@ function render() {
     { id: "chart", label: "Chart" },
     { id: "excalidraw", label: "Excalidraw" },
     { id: "d2", label: "D2" },
+    { id: "iso", label: "Iso 2.5D" },
     { id: "tokens", label: "Tokens" },
   ];
 
@@ -989,6 +1282,8 @@ function bindEvents() {
           void rerenderExcalidraw();
         } else if (next === "d2" && !state.d2) {
           void rerenderD2();
+        } else if (next === "iso" && !state.iso) {
+          void rerenderIso();
         }
       }
     };
@@ -1216,6 +1511,289 @@ function bindEvents() {
       void rerenderD2();
     };
   }
+
+  // Iso 2.5D controls + live packet animation
+  if (state.isoRafId) {
+    window.cancelAnimationFrame(state.isoRafId);
+    state.isoRafId = 0;
+  }
+  const btnRerenderIso = document.getElementById("btn-rerender-iso");
+  if (btnRerenderIso) {
+    btnRerenderIso.onclick = () => {
+      void rerenderIso();
+    };
+  }
+  const btnIsoPlay = document.getElementById("btn-iso-play");
+  if (btnIsoPlay) {
+    const tr = isoStrings(state.iso?.lang || state.iso?.spec?.lang);
+    btnIsoPlay.onclick = () => {
+      state.isoPlaying = !state.isoPlaying;
+      btnIsoPlay.textContent = state.isoPlaying ? tr.pause : tr.play;
+    };
+  }
+  const btnIsoPrev = document.getElementById("btn-iso-prev");
+  if (btnIsoPrev) {
+    btnIsoPrev.onclick = () => {
+      if (state.isoActiveStep > 0) {
+        state.isoActiveStep -= 1;
+        state.isoActiveFlow = "all";
+        render();
+      }
+    };
+  }
+  const btnIsoNext = document.getElementById("btn-iso-next");
+  if (btnIsoNext) {
+    btnIsoNext.onclick = () => {
+      const count = state.iso ? getIsoSteps(state.iso).length : 0;
+      if (state.isoActiveStep < count - 1) {
+        state.isoActiveStep += 1;
+        state.isoActiveFlow = "all";
+        render();
+      }
+    };
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-iso-step]").forEach((btn) => {
+    btn.onclick = () => {
+      const nextIdx = Number(btn.dataset.isoStep);
+      if (!Number.isNaN(nextIdx)) {
+        state.isoActiveStep = nextIdx;
+        state.isoActiveFlow = "all";
+        render();
+      }
+    };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-iso-flow]").forEach((btn) => {
+    btn.onclick = () => {
+      state.isoActiveFlow = btn.dataset.isoFlow || "all";
+      render();
+    };
+  });
+  if (state.tab === "iso" && state.iso && !state.iso.renderError) {
+    startIsoRuntime();
+  }
+}
+
+function startIsoRuntime() {
+  const host = document.getElementById("iso-svg-host");
+  if (!host || !state.iso) return;
+  const steps = getIsoSteps(state.iso);
+  const activeStep = steps[Math.max(0, Math.min(steps.length - 1, state.isoActiveStep))];
+  const svg = host.querySelector<SVGSVGElement>("svg");
+  const packetLayer = host.querySelector<SVGGElement>("#viz-packets, .iso-packets");
+  const scene = activeStep.scene ?? activeStep.spec?.scene ?? state.iso.spec?.scene;
+  const tr = isoStrings(state.iso.lang || state.iso.spec?.lang);
+  if (!svg || !scene) return;
+  svg.style.width = "100%";
+  svg.style.height = "auto";
+  svg.style.maxHeight = "440px";
+
+  if (!host.querySelector("#iso-glow-style")) {
+    const st = document.createElement("style");
+    st.id = "iso-glow-style";
+    st.textContent = `
+      #iso-svg-host .iso-packets,
+      #iso-svg-host .iso-shadow,
+      #iso-svg-host .iso-grid,
+      #iso-svg-host .iso-link-casing,
+      #iso-svg-host .iso-rim-highlight,
+      #iso-svg-host .iso-screen-glare { pointer-events: none; }
+      #iso-svg-host .iso-entity-body { pointer-events: bounding-box; outline: none; }
+      #iso-svg-host [data-entity-id]:focus,
+      #iso-svg-host [data-link-id]:focus { outline: none; }
+      #iso-svg-host .iso-entity-body,
+      #iso-svg-host .iso-link { cursor: pointer; transition: opacity 160ms ease; }
+      #iso-svg-host .iso-entity-body:hover { filter: drop-shadow(0 0 6px rgba(0, 107, 166, 0.50)); }
+      #iso-svg-host .iso-entity-body.is-selected,
+      #iso-svg-host .iso-entity-body:focus-visible {
+        filter: drop-shadow(0 0 9px rgba(0, 107, 166, 0.78)) drop-shadow(0 0 2.5px rgba(0, 107, 166, 0.90));
+      }
+      #iso-svg-host .iso-link:hover { filter: drop-shadow(0 0 4px rgba(0, 107, 166, 0.55)); }
+      #iso-svg-host .iso-link.is-selected,
+      #iso-svg-host .iso-link:focus-visible {
+        filter: drop-shadow(0 0 5px rgba(0, 107, 166, 0.88));
+        stroke: #006BA6;
+        stroke-width: 2.9;
+      }
+      @media (prefers-color-scheme: dark) {
+        #iso-svg-host .iso-entity-body:hover { filter: drop-shadow(0 0 7px rgba(245, 185, 66, 0.58)); }
+        #iso-svg-host .iso-entity-body.is-selected,
+        #iso-svg-host .iso-entity-body:focus-visible {
+          filter: drop-shadow(0 0 10px rgba(245, 185, 66, 0.85)) drop-shadow(0 0 3px rgba(251, 191, 36, 0.95));
+        }
+        #iso-svg-host .iso-link:hover { filter: drop-shadow(0 0 5px rgba(245, 185, 66, 0.65)); }
+        #iso-svg-host .iso-link.is-selected,
+        #iso-svg-host .iso-link:focus-visible {
+          filter: drop-shadow(0 0 6px rgba(245, 185, 66, 0.92));
+          stroke: #F5B942;
+          stroke-width: 2.9;
+        }
+      }
+      html[data-theme="dark"] #iso-svg-host .iso-entity-body:hover { filter: drop-shadow(0 0 7px rgba(245, 185, 66, 0.58)); }
+      html[data-theme="dark"] #iso-svg-host .iso-entity-body.is-selected,
+      html[data-theme="dark"] #iso-svg-host .iso-entity-body:focus-visible {
+        filter: drop-shadow(0 0 10px rgba(245, 185, 66, 0.85)) drop-shadow(0 0 3px rgba(251, 191, 36, 0.95));
+      }
+      html[data-theme="dark"] #iso-svg-host .iso-link:hover { filter: drop-shadow(0 0 5px rgba(245, 185, 66, 0.65)); }
+      html[data-theme="dark"] #iso-svg-host .iso-link.is-selected,
+      html[data-theme="dark"] #iso-svg-host .iso-link:focus-visible {
+        filter: drop-shadow(0 0 6px rgba(245, 185, 66, 0.92));
+        stroke: #F5B942;
+        stroke-width: 2.9;
+      }
+    `;
+    host.prepend(st);
+  }
+
+  const entityById = new Map((scene.entities ?? []).map((e) => [e.id, e]));
+  const linkById = new Map((scene.links ?? []).map((l) => [l.id, l]));
+
+  const kicker = document.getElementById("iso-ins-kicker");
+  const title = document.getElementById("iso-ins-title");
+  const body = document.getElementById("iso-ins-body");
+
+  const clearSel = () => svg.querySelectorAll(".is-selected").forEach((n) => n.classList.remove("is-selected"));
+  svg.onclick = (ev) => {
+    const el = (ev.target as Element | null)?.closest("[data-entity-id],[data-link-id]");
+    if (!el || !kicker || !title || !body) {
+      clearSel();
+      return;
+    }
+    const eid = el.getAttribute("data-entity-id");
+    const lid = el.getAttribute("data-link-id");
+    if (eid && entityById.has(eid)) {
+      clearSel();
+      svg.querySelectorAll(`.iso-entity-body[data-entity-id="${CSS.escape(eid)}"]`).forEach((n) => n.classList.add("is-selected"));
+      const e = entityById.get(eid)!;
+      kicker.textContent = `${tr.component} · ${e.kind}${e.replicas && e.replicas > 1 ? ` (x${e.replicas})` : ""}`;
+      title.textContent = e.label;
+      body.textContent = e.detail || tr.noNotes;
+    } else if (lid && linkById.has(lid)) {
+      clearSel();
+      svg.querySelectorAll(`.iso-link[data-link-id="${CSS.escape(lid)}"]`).forEach((n) => n.classList.add("is-selected"));
+      const l = linkById.get(lid)!;
+      const from = entityById.get(l.from)?.label || l.from;
+      const to = entityById.get(l.to)?.label || l.to;
+      kicker.textContent = `${tr.link} · ${l.style || "sync"}${l.protocol ? ` · ${l.protocol}` : ""}`;
+      title.textContent = `${from} -> ${to}`;
+      body.textContent = l.detail || `${tr.connects} ${from} ${tr.to} ${to}.`;
+    }
+  };
+
+  if (state.isoActiveFlow !== "all") {
+    const active = (scene.flows ?? []).find((f) => f.id === state.isoActiveFlow);
+    const keepLinks = new Set(active?.route ?? []);
+    const keepEntities = new Set<string>();
+    keepLinks.forEach((lid) => {
+      const l = linkById.get(lid);
+      if (l) {
+        keepEntities.add(l.from);
+        keepEntities.add(l.to);
+      }
+    });
+    svg.querySelectorAll<SVGElement>("[data-entity-id]").forEach((n) => {
+      n.style.opacity = keepEntities.has(n.getAttribute("data-entity-id") || "") ? "1" : "0.22";
+    });
+    svg.querySelectorAll<SVGElement>("[data-link-id]").forEach((n) => {
+      n.style.opacity = keepLinks.has(n.getAttribute("data-link-id") || "") ? "1" : "0.22";
+    });
+  }
+
+  const flows = scene.flows ?? [];
+  if (!packetLayer || flows.length === 0) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const toneColors: Record<string, string> = {
+    primary: "#0072B2",
+    secondary: "#D55E00",
+    ok: "#007A5A",
+    warn: "#9A5B00",
+    danger: "#B91C1C",
+  };
+  type Packet = {
+    flowId: string;
+    halo: SVGCircleElement;
+    el: SVGCircleElement;
+    segs: SVGPathElement[];
+    bounce: boolean;
+    phase: number;
+    speed: number;
+  };
+  const packets: Packet[] = [];
+  packetLayer.innerHTML = "";
+  flows.forEach((f) => {
+    const segs = (f.route ?? [])
+      .map(
+        (lid) =>
+          svg.querySelector<SVGPathElement>(`[id="link-${CSS.escape(lid)}"]`) ||
+          svg.querySelector<SVGPathElement>(`path.iso-link[data-link-id="${CSS.escape(lid)}"]`)
+      )
+      .filter((x): x is SVGPathElement => Boolean(x));
+    if (segs.length === 0) return;
+    const count = Math.max(1, Math.round((f.rate ?? 0.5) * 4));
+    for (let i = 0; i < count; i++) {
+      const col = toneColors[f.tone || "primary"] || "#006BA6";
+      const halo = document.createElementNS(ns, "circle");
+      halo.setAttribute("r", "8.2");
+      halo.setAttribute("fill", col);
+      halo.setAttribute("fill-opacity", "0.24");
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("r", "4.3");
+      dot.setAttribute("fill", col);
+      dot.setAttribute("stroke", "#FFFFFF");
+      dot.setAttribute("stroke-width", "1.5");
+      packetLayer.appendChild(halo);
+      packetLayer.appendChild(dot);
+      packets.push({
+        flowId: f.id,
+        halo,
+        el: dot,
+        segs,
+        bounce: Boolean(f.bounce),
+        phase: i / count,
+        speed: 0.22 + (f.rate ?? 0.5) * 0.14,
+      });
+    }
+  });
+
+  let lastTs = 0;
+  const tick = (ts: number) => {
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    for (const p of packets) {
+      const visible = state.isoActiveFlow === "all" || state.isoActiveFlow === p.flowId;
+      p.el.style.display = visible ? "" : "none";
+      p.halo.style.display = visible ? "" : "none";
+      if (!visible) continue;
+      if (state.isoPlaying) {
+        p.phase = (p.phase + dt * p.speed) % 1;
+      }
+      let t = p.phase;
+      let reverse = false;
+      if (p.bounce) {
+        if (t >= 0.5) {
+          reverse = true;
+          t = (1 - t) * 2;
+        } else {
+          t = t * 2;
+        }
+      }
+      const total = p.segs.length;
+      const scaled = Math.min(total - 1e-6, Math.max(0, t * total));
+      const idx = Math.floor(scaled);
+      const localT = scaled - idx;
+      const seg = p.segs[idx];
+      const len = seg.getTotalLength();
+      const pt = seg.getPointAtLength(len * localT);
+      p.el.setAttribute("cx", pt.x.toFixed(1));
+      p.el.setAttribute("cy", pt.y.toFixed(1));
+      p.el.setAttribute("opacity", reverse ? "0.78" : "1");
+      p.halo.setAttribute("cx", pt.x.toFixed(1));
+      p.halo.setAttribute("cy", pt.y.toFixed(1));
+      p.halo.setAttribute("opacity", reverse ? "0.55" : "0.95");
+    }
+    state.isoRafId = window.requestAnimationFrame(tick);
+  };
+  state.isoRafId = window.requestAnimationFrame(tick);
 }
 
 function renderCvdOnly() {

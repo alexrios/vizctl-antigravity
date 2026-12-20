@@ -42,11 +42,11 @@ This repository tracks a prebuilt `dist/app.html` bundle, so end-user installati
 Paste this prompt into your coding agent for first-time setup:
 
 ```text
-Set up `vizctl-antigravity` (`v0.3.0`, https://github.com/alexrios/vizctl-antigravity) as an Antigravity MCP App plugin on this workstation.
+Set up `vizctl-antigravity` (`v0.4.0`, https://github.com/alexrios/vizctl-antigravity) as an Antigravity MCP App plugin on this workstation.
 
 1. Verify `vizctl` is on `PATH` at version `>= 0.8.0` by running `vizctl version` and `vizctl mcp --help`. If `vizctl` is missing or older than `0.8.0`, stop and ask me to install or upgrade `vizctl` from https://github.com/alexrios/vizctl first.
-2. Clone the repository at tag `v0.3.0` (detached HEAD is expected; upgrade later with `git fetch --tags && git checkout <new-tag>`):
-   - `git clone --branch v0.3.0 https://github.com/alexrios/vizctl-antigravity.git ~/dev/vizctl-antigravity`
+2. Clone the repository at tag `v0.4.0` (detached HEAD is expected; upgrade later with `git fetch --tags && git checkout <new-tag>`):
+   - `git clone --branch v0.4.0 https://github.com/alexrios/vizctl-antigravity.git ~/dev/vizctl-antigravity`
 3. Install the prebuilt plugin into `~/.gemini/config/plugins/vizctl-antigravity/` from `~/dev/vizctl-antigravity` (no Bun, Node, Go, or `mise` toolchain required):
    - `dest="$HOME/.gemini/config/plugins/vizctl-antigravity"`
    - `mkdir -p "$dest/dist" && rm -rf "$dest/bin" "$dest/assets"`
